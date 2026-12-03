@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ShieldCheck, ShieldAlert, ShieldX, FileDown, Mail } from "lucide-react";
+import { ShieldCheck, ShieldAlert, ShieldX, FileDown, Mail, Search } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useDialog } from "@/lib/dialog-context";
 import { Loader } from "@/components/Loader";
@@ -24,11 +24,20 @@ function statusFor(daysLeft: number | null) {
     return { label: `${daysLeft} gün qalıb`, badge: "b-green" };
 }
 
+// Axtarışda Azərbaycan hərfləri sadələşdirilir (ə→e, ı→i, ş→s, ç→c, ö→o, ü→u, ğ→g) — beləliklə
+// "eli" yazanda "Əli", "aliyev" yazanda "Əliyev" də tapılır (adi klaviaturada əlverişlidir).
+function norm(s: string) {
+    return s.toLocaleLowerCase("az")
+        .replace(/ə/g, "e").replace(/ı/g, "i").replace(/ş/g, "s").replace(/ç/g, "c")
+        .replace(/ö/g, "o").replace(/ü/g, "u").replace(/ğ/g, "g").replace(/i̇/g, "i").trim();
+}
+
 export default function WarrantiesPage() {
     const [all, setAll] = useState<Warranty[] | null>(null);
     const [error, setError] = useState("");
     const [tab, setTab] = useState<"active" | "ending" | "expired">("active");
     const [page, setPage] = useState(1);
+    const [query, setQuery] = useState("");
     const [busyId, setBusyId] = useState<number | null>(null);
     const { alert, prompt } = useDialog();
 
@@ -85,24 +94,31 @@ export default function WarrantiesPage() {
         }
     }
 
-    const counts = useMemo(() => {
+    // Müştəri adına görə axtarış — bütün siyahı artıq yüklənib, ona görə dərhal (serverə sorğusuz) süzülür.
+    // Say qutuları da axtarışa uyğun göstərilir ki, nəticənin hansı bölmədə olduğu görünsün.
+    const searched = useMemo(() => {
         const list = all ?? [];
-        return {
-            active: list.filter((w) => (w.warranty_days_left ?? -1) >= 0).length,
-            ending: list.filter((w) => w.warranty_days_left !== null && w.warranty_days_left >= 0 && w.warranty_days_left <= 3).length,
-            expired: list.filter((w) => (w.warranty_days_left ?? 0) < 0).length,
-        };
-    }, [all]);
+        const q = norm(query);
+        return q ? list.filter((w) => norm(w.customer_name).includes(q)) : list;
+    }, [all, query]);
+
+    const counts = useMemo(() => ({
+        active: searched.filter((w) => (w.warranty_days_left ?? -1) >= 0).length,
+        ending: searched.filter((w) => w.warranty_days_left !== null && w.warranty_days_left >= 0 && w.warranty_days_left <= 3).length,
+        expired: searched.filter((w) => (w.warranty_days_left ?? 0) < 0).length,
+    }), [searched]);
 
     const filtered = useMemo(() => {
-        const list = all ?? [];
-        if (tab === "ending") return list.filter((w) => w.warranty_days_left !== null && w.warranty_days_left >= 0 && w.warranty_days_left <= 3);
-        if (tab === "expired") return list.filter((w) => (w.warranty_days_left ?? 0) < 0);
-        return list.filter((w) => (w.warranty_days_left ?? -1) >= 0);
-    }, [all, tab]);
+        if (tab === "ending") return searched.filter((w) => w.warranty_days_left !== null && w.warranty_days_left >= 0 && w.warranty_days_left <= 3);
+        if (tab === "expired") return searched.filter((w) => (w.warranty_days_left ?? 0) < 0);
+        return searched.filter((w) => (w.warranty_days_left ?? -1) >= 0);
+    }, [searched, tab]);
     // Tab dəyişəndə səhifə 1-ə qayıtsın — render zamanı uyğunlaşdırılır.
     const [prevTab, setPrevTab] = useState(tab);
     if (tab !== prevTab) { setPrevTab(tab); if (page !== 1) setPage(1); }
+    // Axtarış sözü dəyişəndə də səhifə 1-ə qayıtsın.
+    const [prevQuery, setPrevQuery] = useState(query);
+    if (query !== prevQuery) { setPrevQuery(query); if (page !== 1) setPage(1); }
     const pageItems = useMemo(() => paginate(filtered, page), [filtered, page]);
 
     return (
@@ -129,7 +145,17 @@ export default function WarrantiesPage() {
                 </div>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2 h-[44px] px-3.5 rounded-[12px] border border-line bg-white max-w-md w-full">
+                <Search size={17} className="text-muted flex-none" />
+                <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Müştəri adına görə axtar…"
+                    className="flex-1 min-w-0 bg-transparent outline-none text-sm"
+                />
+            </div>
+
+            <div className="flex gap-2 flex-wrap">
                 {[{ k: "active", l: `Aktiv (${counts.active})` }, { k: "ending", l: `Tezliklə bitir (${counts.ending})` }, { k: "expired", l: `Bitib (${counts.expired})` }].map((t) => (
                     <button
                         key={t.k}
@@ -191,7 +217,11 @@ export default function WarrantiesPage() {
                     </div>
                 </div>
                 {all && filtered.length === 0 && (
-                    <div className="text-center text-muted text-sm py-10">Bu kateqoriyada zəmanət yoxdur.</div>
+                    <div className="text-center text-muted text-sm py-10">{!query.trim()
+                            ? "Bu kateqoriyada zəmanət yoxdur."
+                            : searched.length > 0
+                                ? `Bu bölmədə tapılmadı — digər bölmələrdə ${searched.length} nəticə var (yuxarıdakı düymələrə baxın).`
+                                : "Axtarışa uyğun zəmanət tapılmadı."}</div>
                 )}
                 {!all && !error && (
                     <Loader />
