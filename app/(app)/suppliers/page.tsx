@@ -106,7 +106,11 @@ export default function SuppliersPage() {
 
     function toggleExpand(supplierId: number) {
         setExpanded((cur) => (cur === supplierId ? null : supplierId));
-        setMonthFilter("");
+        // Default: aktiv (cari) ay. Bu təchizatçının cari ayda alışı yoxdursa — bütün aylar.
+        const now = new Date();
+        const curMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+        const sup = suppliers?.find((x) => x.id === supplierId);
+        setMonthFilter(sup && sup.purchases.some((p) => p.purchased_at.startsWith(curMonth)) ? curMonth : "");
     }
 
     function closeNewSupplier() {
