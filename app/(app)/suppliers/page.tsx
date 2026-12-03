@@ -42,13 +42,16 @@ function fmtDateTime(s: string) {
 }
 
 // Alışlardakı ayların siyahısı (ən yeni ay birinci): [{ key: "2026-12", label: "Dekabr 2026" }, ...]
+// Ay adları əl ilə yazılıb — brauzerdə az-AZ dil datası olmayanda "m12" kimi çıxırdı.
+const AZ_MONTHS = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "İyun", "İyul", "Avqust", "Sentyabr", "Oktyabr", "Noyabr", "Dekabr"];
+function monthLabel(key: string) {
+    const [y, m] = key.split("-");
+    const name = AZ_MONTHS[parseInt(m, 10) - 1];
+    return name ? `${name} ${y}` : key;
+}
 function purchaseMonths(purchases: Purchase[]) {
     const keys = Array.from(new Set(purchases.map((p) => p.purchased_at.slice(0, 7)))).sort().reverse();
-    return keys.map((key) => {
-        const d = new Date(`${key}-01T00:00:00`);
-        const label = Number.isNaN(d.getTime()) ? key : d.toLocaleDateString("az-AZ", { month: "long", year: "numeric" });
-        return { key, label: label.charAt(0).toUpperCase() + label.slice(1) };
-    });
+    return keys.map((key) => ({ key, label: monthLabel(key) }));
 }
 
 export default function SuppliersPage() {
@@ -383,8 +386,8 @@ export default function SuppliersPage() {
                                     </div>
                                     {monthFilter && (() => {
                                         const rows = s.purchases.filter((p) => p.purchased_at.startsWith(monthFilter) && p.status !== "cancelled");
-                                        const amt = rows.reduce((a, p) => a + p.amount, 0);
-                                        const rem = rows.reduce((a, p) => a + p.remaining, 0);
+                                        const amt = rows.reduce((a, p) => a + Number(p.amount || 0), 0);
+                                        const rem = rows.reduce((a, p) => a + Number(p.remaining || 0), 0);
                                         return (
                                             <div className="text-xs text-ink2 px-0.5">
                                                 Bu ay: alış <b>{fmt(amt)} AZN</b> · qalıq borc <b className={rem > 0 ? "neg" : ""}>{fmt(rem)} AZN</b>
