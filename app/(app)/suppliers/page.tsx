@@ -41,24 +41,14 @@ function fmtDateTime(s: string) {
         : d.toLocaleString("az-AZ", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-// Alışları aya görə qruplaşdırır (ən yeni ay yuxarıda) — "oktyabr oktyabrda, yanvar yanvarda" görünsün.
-function groupByMonth(purchases: Purchase[]) {
-    const sorted = [...purchases].sort((a, b) =>
-        a.purchased_at < b.purchased_at ? 1 : a.purchased_at > b.purchased_at ? -1 : b.id - a.id);
-    const groups: { key: string; label: string; items: Purchase[]; amount: number; remaining: number }[] = [];
-    for (const p of sorted) {
-        const key = p.purchased_at.slice(0, 7); // YYYY-MM
-        let g = groups.find((x) => x.key === key);
-        if (!g) {
-            const d = new Date(`${key}-01T00:00:00`);
-            const label = Number.isNaN(d.getTime()) ? key : d.toLocaleDateString("az-AZ", { month: "long", year: "numeric" });
-            g = { key, label, items: [], amount: 0, remaining: 0 };
-            groups.push(g);
-        }
-        g.items.push(p);
-        if (p.status !== "cancelled") { g.amount += p.amount; g.remaining += p.remaining; }
-    }
-    return groups;
+// Alışlardakı ayların siyahısı (ən yeni ay birinci): [{ key: "2026-12", label: "Dekabr 2026" }, ...]
+function purchaseMonths(purchases: Purchase[]) {
+    const keys = Array.from(new Set(purchases.map((p) => p.purchased_at.slice(0, 7)))).sort().reverse();
+    return keys.map((key) => {
+        const d = new Date(`${key}-01T00:00:00`);
+        const label = Number.isNaN(d.getTime()) ? key : d.toLocaleDateString("az-AZ", { month: "long", year: "numeric" });
+        return { key, label: label.charAt(0).toUpperCase() + label.slice(1) };
+    });
 }
 
 export default function SuppliersPage() {
@@ -66,6 +56,7 @@ export default function SuppliersPage() {
     const [suppliers, setSuppliers] = useState<Supplier[] | null>(null);
     const [error, setError] = useState("");
     const [expanded, setExpanded] = useState<number | null>(null);
+    const [monthFilter, setMonthFilter] = useState(""); // "" = bütün aylar, "2026-11" = noyabr 2026
     const [showNewSupplier, setShowNewSupplier] = useState(false);
     const [newName, setNewName] = useState("");
     const [newPhone, setNewPhone] = useState("");
@@ -112,6 +103,7 @@ export default function SuppliersPage() {
 
     function toggleExpand(supplierId: number) {
         setExpanded((cur) => (cur === supplierId ? null : supplierId));
+        setMonthFilter("");
     }
 
     function closeNewSupplier() {
@@ -381,14 +373,28 @@ export default function SuppliersPage() {
                                 {/* Hər alış öz kartında: nə qədər, nə qədəri qalıb, hansı təmir/müştəri üçün
                                     (olduğu halda) və HANSI TARİXLƏRDƏ nə qədər ödənildiyi — hamısı bir yerdə. */}
                                 <div className="flex flex-col gap-2">
-                                    <b className="text-sm px-0.5">Alışlar</b>
-                                    {groupByMonth(s.purchases).map((g) => (
-                                    <div key={g.key} className="flex flex-col gap-2">
-                                    <div className="flex items-center justify-between text-xs font-semibold text-ink2 px-0.5 pt-2 capitalize">
-                                        <span>{g.label}</span>
-                                        <span className="text-muted font-normal normal-case">Alış {fmt(g.amount)} AZN · Qalıq <b className={g.remaining > 0 ? "neg" : ""}>{fmt(g.remaining)} AZN</b></span>
+                                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                                        <b className="text-sm px-0.5">Alışlar</b>
+                                        <select className="inp !h-9 !w-auto min-w-[170px]" value={monthFilter}
+                                                onChange={(e) => setMonthFilter(e.target.value)}>
+                                            <option value="">Bütün aylar</option>
+                                            {purchaseMonths(s.purchases).map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+                                        </select>
                                     </div>
-                                    {g.items.map((p) => (
+                                    {monthFilter && (() => {
+                                        const rows = s.purchases.filter((p) => p.purchased_at.startsWith(monthFilter) && p.status !== "cancelled");
+                                        const amt = rows.reduce((a, p) => a + p.amount, 0);
+                                        const rem = rows.reduce((a, p) => a + p.remaining, 0);
+                                        return (
+                                            <div className="text-xs text-ink2 px-0.5">
+                                                Bu ay: alış <b>{fmt(amt)} AZN</b> · qalıq borc <b className={rem > 0 ? "neg" : ""}>{fmt(rem)} AZN</b>
+                                            </div>
+                                        );
+                                    })()}
+                                    {[...s.purchases]
+                                        .filter((p) => !monthFilter || p.purchased_at.startsWith(monthFilter))
+                                        .sort((a, b) => (a.purchased_at < b.purchased_at ? 1 : a.purchased_at > b.purchased_at ? -1 : b.id - a.id))
+                                        .map((p) => (
                                         <div key={p.id} className={`rounded-[10px] border border-line p-3 flex flex-col gap-2 ${p.status === "cancelled" ? "opacity-60" : ""}`}>
                                             <div className="flex items-start justify-between gap-3 flex-wrap">
                                                 <div className="min-w-0 flex-1">
@@ -473,9 +479,10 @@ export default function SuppliersPage() {
                                             )}
                                         </div>
                                     ))}
-                                    </div>
-                                    ))}
                                     {s.purchases.length === 0 && <div className="text-center text-muted text-sm py-6">Hələ alış yoxdur.</div>}
+                                    {s.purchases.length > 0 && monthFilter && !s.purchases.some((p) => p.purchased_at.startsWith(monthFilter)) && (
+                                        <div className="text-center text-muted text-sm py-6">Bu ayda alış yoxdur.</div>
+                                    )}
                                 </div>
                             </div>
                         )}
